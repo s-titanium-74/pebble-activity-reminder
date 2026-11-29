@@ -3,6 +3,7 @@
 #include <stdio.h>
 
 #include "../src/c/worker_settings.h"
+#include "../worker_src/c/activity_summary.h"
 
 #define AT(hour, minute) ((time_t)((hour) * 3600 + (minute) * 60))
 
@@ -225,6 +226,63 @@ static void test_settings_change_during_session(void) {
          AT(11, 50), AT(12, 5), false, false);
 }
 
+static void collect_summary(ActivitySummary *summary, time_t now,
+                            const MinuteSample *samples, size_t count) {
+  InactivityHistory history = activity_summary_begin(summary, now);
+  while (history.next_minute < history.end) {
+    int steps = 0;
+    for (size_t i = 0; i < count; i++) {
+      if (samples[i].start == history.next_minute) {
+        steps = samples[i].steps;
+      }
+    }
+    activity_summary_add(summary, &history, steps);
+  }
+  if (history.end > summary->cursor) {
+    summary->cursor = history.end;
+  }
+}
+
+static void test_activity_summary(void) {
+  ActivitySummary summary = {
+    .start = AT(12, 0), .cursor = AT(12, 0),
+    .window_minutes = 2, .step_threshold = 20,
+  };
+  const MinuteSample samples[] = {
+    {AT(12, 1), 20}, {AT(12, 2), 20},
+    {AT(12, 6), 20},
+  };
+  collect_summary(&summary, AT(12, 3), samples, 3);
+  assert(summary.count == 1 && summary.active && !summary.incomplete);
+  collect_summary(&summary, AT(12, 3), samples, 3);
+  assert(summary.count == 1);
+  collect_summary(&summary, AT(12, 8), samples, 3);
+  assert(summary.count == 2 && summary.active);
+  collect_summary(&summary, AT(12, 10), samples, 3);
+  assert(summary.count == 2 && !summary.active);
+
+  ActivitySummary incomplete = {
+    .start = AT(12, 0), .cursor = AT(12, 0),
+    .window_minutes = 2, .step_threshold = 20,
+  };
+  const MinuteSample gap[] = {
+    {AT(12, 1), 20}, {AT(12, 2), ACTIVITY_UNKNOWN_STEPS},
+    {AT(12, 3), 20}, {AT(12, 4), 20},
+  };
+  collect_summary(&incomplete, AT(12, 6), gap, 4);
+  assert(incomplete.count == 1 && incomplete.incomplete);
+
+  ActivitySummary partial = {
+    .start = AT(12, 0) + 30, .cursor = AT(12, 1),
+    .window_minutes = 2, .step_threshold = 20,
+  };
+  const MinuteSample start[] = {{AT(12, 0), 100}, {AT(12, 1), 10}, {AT(12, 2), 10}};
+  collect_summary(&partial, AT(12, 2), start, 3);
+  assert(partial.count == 0);
+  collect_summary(&partial, AT(12, 3), start, 3);
+  assert(partial.count == 1);
+}
+
 int main(void) {
   test_activity_between_checks();
   test_start_and_no_activity();
@@ -235,6 +293,7 @@ int main(void) {
   test_clock_sync_after_reboot();
   test_settings_validation();
   test_settings_change_during_session();
+  test_activity_summary();
   puts("Inactivity tests passed");
   return 0;
 }

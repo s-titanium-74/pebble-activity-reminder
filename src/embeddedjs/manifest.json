@@ -39,6 +39,10 @@
         "arguments": [],
         "returns": "int32_t"
       },
+      "worker_summary_value": {
+        "arguments": ["int32_t"],
+        "returns": "int32_t"
+      },
       "worker_launched_reminder": {
         "arguments": [],
         "returns": "int32_t"

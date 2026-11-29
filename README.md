@@ -118,6 +118,10 @@ Movement between checks is evaluated from the recorded history at the next check
 
 The first reminder is due no sooner than T after monitoring starts. The worker uses only completed minutes that started at or after the monitoring start. If neither history nor manual acknowledgment has supplied a qualifying time, the start time sets the first deadline and the latest activity time stays unset (`last_activity=0` in logs). The worker keeps the latest confirmed timestamp for the running session. Changing the interval while monitoring keeps that session and re-evaluates the deadline. Stopping ends the session.
 
+Stopping from home or a reminder shows an activity summary. A continuous run of qualifying Health windows counts as one activity period; a valid below-threshold window separates periods. Manual **I moved** acknowledgments do not add to this count. The summary includes completed minutes through the stop request, not the unfinished minute. Missing or invalid Health data, a large clock change, or a gap longer than two hours makes the count incomplete; the screen indicates this rather than treating missing data as inactivity. Data that arrives after it was checked is not counted retroactively. A new monitoring session resets the count; a change to the window or threshold starts a new period boundary and excludes windows crossing the change.
+
+On the Emery emulator (firmware 4.44.3), the normal build showed zero periods after an immediate stop and indicated incomplete Health data after a four-minute clock advance. An isolated test build supplying synthetic minute history showed two separate periods and reset to zero for a new session. The emulator's daily step injection did not provide qualifying minute history in this test, so nonzero counting with actual Health records still requires physical-watch verification.
+
 If the watch clock moves behind the current monitoring state or a check is more than an hour past its recorded deadline, the worker starts a fresh session at the current watch time. The next check is one configured interval later. This covers the clock correction that can happen when the watch reconnects to the phone after a restart.
 
 At every check, the worker rereads the minutes since the previous check and at least the most recent T, with overlap for rolling windows. Once a reminder is due, a missing, invalid, or delayed record in any relevant window leaves inactivity unknown. The worker logs `history_pending` and retries after 1, 2, 4, and 8 minutes, then at most every 15 minutes. Normal scheduling resumes once the missing data arrives or falls outside the relevant windows. A valid zero-step record counts as evidence. The current, unfinished minute is outside the evaluation.
@@ -131,6 +135,9 @@ Run the scheduling tests from the repository root with a host C compiler:
 ```sh
 cc -std=c11 -Wall -Wextra -Werror tests/inactivity_test.c worker_src/c/inactivity.c -o /tmp/pebble-inactivity-test
 /tmp/pebble-inactivity-test
+cc -std=c11 -Wall -Wextra -Werror tests/activity_summary_storage_test.c worker_src/c/inactivity.c -o /tmp/pebble-summary-test
+/tmp/pebble-summary-test
+node tests/summary_ui_test.cjs
 ```
 
 ### Example: 30-minute interval

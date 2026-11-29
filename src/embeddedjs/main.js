@@ -30,6 +30,8 @@ let status = "";
 let operation;
 let reminderTimer;
 let elapsedActivityMinutes;
+let activityCount;
+let activityIncomplete;
 let interval = Natives.worker_active_interval();
 let paused = Boolean(Natives.worker_monitoring_paused());
 
@@ -190,12 +192,29 @@ function drawReminder() {
   render.drawText(status, body, black, 12, 197);
 }
 
+function drawSummary() {
+  render.drawText("Activity summary", large, plum, 8, 2);
+  render.drawText("Monitoring stopped", heading, black, 12, 52);
+  if (activityCount < 0) {
+    render.drawText("Count unavailable", heading, black, 12, 90);
+  } else {
+    render.drawText(String(activityCount), large, black, 12, 82);
+    render.drawText(activityCount === 1 ? "activity period" : "activity periods", heading, black, 12, 114);
+    if (activityIncomplete) {
+      render.drawText("Health data incomplete", body, darkGray, 12, 146);
+    }
+  }
+  render.drawText("Back / Select  Done", body, black, 12, 185);
+}
+
 function draw() {
   render.begin();
   render.fillRectangle(white, 0, 0, render.width, render.height);
   render.fillRectangle(lavender, 0, 0, render.width, 36);
   if (view === "reminder") {
     drawReminder();
+  } else if (view === "summary") {
+    drawSummary();
   } else if (view === "settings") {
     drawSettings();
   } else if (view === "settingEditor") {
@@ -278,7 +297,13 @@ function refresh() {
       const completed = operation;
       operation = undefined;
       status = "";
-      if (completed.kind !== "start" && view === "reminder") {
+      if (completed.kind === "stop") {
+        Timer.clear(reminderTimer);
+        reminderTimer = undefined;
+        activityCount = Natives.worker_summary_value(0);
+        activityIncomplete = Natives.worker_summary_value(1) > 0;
+        view = "summary";
+      } else if (completed.kind === "acknowledge" && view === "reminder") {
         dismissReminder();
         return;
       }
@@ -308,6 +333,15 @@ const buttons = new Button({
   onPush(down, button) {
     // A launch from the watch menu can deliver the opening button's release here.
     if (!down) return;
+    if (view === "summary" && (button === "back" || button === "select")) {
+      if (launchedForReminder) {
+        watch.exit();
+      } else {
+        view = "home";
+        draw();
+      }
+      return;
+    }
     if (button === "back") {
       if (view === "reminder") {
         dismissReminder();
