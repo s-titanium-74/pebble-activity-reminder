@@ -11,6 +11,7 @@ enum {
   WORKER_SESSION_KEY = 4,
   WORKER_REMINDER_KEY = 5,
   WORKER_SETTINGS_KEY = 6,
+  WORKER_ACTIVITY_SUMMARY_KEY = 7,
   WORKER_START_REQUESTED = 1,
   // Acknowledgments carry a Unix timestamp (low/high bits) and a session ID.
   WORKER_ACTIVITY_ACKNOWLEDGED = 2,

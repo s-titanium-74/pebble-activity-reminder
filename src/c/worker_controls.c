@@ -1,11 +1,16 @@
 #include <pebble.h>
 
 #include "worker_storage.h"
+#include "activity_summary_storage.h"
 
 static bool s_reminder_available = true;
 static uint32_t s_acknowledged_at;
 static uint16_t s_acknowledgment_session;
 static bool s_acknowledgment_received;
+static bool s_summary_available;
+static bool s_summary_pending;
+static time_t s_stopped_at;
+static uint16_t s_stopped_session;
 
 static void vibrate_reminder(ReminderVibration pattern) {
   switch (pattern) {
@@ -89,6 +94,19 @@ int32_t worker_start(void) {
   if (result) {
     return result;
   }
+  const WorkerSettings settings = worker_read_settings();
+  const time_t now = time(NULL);
+  const ActivitySummary summary = {
+    .version = ACTIVITY_SUMMARY_VERSION,
+    .session = worker_current_session(),
+    .start = now,
+    .cursor = activity_summary_first_minute(now),
+    .window_minutes = settings.window_minutes,
+    .step_threshold = settings.step_threshold,
+  };
+  if (!activity_summary_save(&summary)) {
+    return E_INTERNAL;
+  }
   result = write_setting(WORKER_MONITORING_KEY, WORKER_MONITORING_ENABLED);
   if (result) {
     return result;
@@ -134,6 +152,10 @@ int32_t worker_acknowledgment_received(void) {
 }
 
 int32_t worker_stop(void) {
+  s_stopped_at = time(NULL);
+  s_stopped_session = worker_current_session();
+  s_summary_available = false;
+  s_summary_pending = false;
   // Invalidate queued reminders before asking the OS to stop the worker.
   const int32_t result = write_setting(WORKER_MONITORING_KEY, 0);
   if (result) {
@@ -141,7 +163,37 @@ int32_t worker_stop(void) {
   }
   const AppWorkerResult stopped = app_worker_is_running()
       ? app_worker_kill() : APP_WORKER_RESULT_NOT_RUNNING;
+  if (stopped == APP_WORKER_RESULT_SUCCESS || stopped == APP_WORKER_RESULT_NOT_RUNNING) {
+    s_summary_pending = true;
+  }
   return stopped == APP_WORKER_RESULT_NOT_RUNNING ? APP_WORKER_RESULT_SUCCESS : stopped;
+}
+
+int32_t worker_summary_value(int32_t field) {
+  if (s_summary_pending && !app_worker_is_running()) {
+    s_summary_pending = false;
+    ActivitySummary summary;
+    if (worker_current_session() == s_stopped_session &&
+        activity_summary_load(&summary, s_stopped_session)) {
+      activity_summary_collect(&summary, s_stopped_at);
+      const WorkerSettings settings = worker_read_settings();
+      if (summary.window_minutes != settings.window_minutes || summary.step_threshold != settings.step_threshold) {
+        summary.incomplete = true;
+      }
+      s_summary_available = activity_summary_save(&summary);
+      if (!s_summary_available) {
+        APP_LOG(APP_LOG_LEVEL_ERROR, "Could not save activity summary");
+      }
+    }
+  }
+  ActivitySummary summary;
+  if (!s_summary_available || !activity_summary_load(&summary, worker_current_session())) {
+    return -1;
+  }
+  if (field == 0) {
+    return summary.count > INT32_MAX ? INT32_MAX : (int32_t)summary.count;
+  }
+  return field == 1 ? summary.incomplete : -1;
 }
 
 static bool read_pending_reminder(WorkerReminder *reminder) {

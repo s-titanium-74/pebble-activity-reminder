@@ -2,6 +2,7 @@
 #include <inttypes.h>
 
 #include "../../src/c/worker_storage.h"
+#include "../../src/c/activity_summary_storage.h"
 
 enum { HEALTH_BATCH_MINUTES = 16 };
 
@@ -24,6 +25,25 @@ static bool session_is_current(void) {
 
 static bool detection_is_current(void) {
   return s_detection_generation == worker_read_settings().detection_generation;
+}
+
+static void update_summary(time_t now, const InactivitySettings *settings, uint16_t session) {
+  ActivitySummary summary;
+  if (!activity_summary_load(&summary, session)) {
+    return;
+  }
+  activity_summary_collect(&summary, now);
+  if (summary.window_minutes != settings->window_minutes ||
+      summary.step_threshold != settings->step_threshold) {
+    summary.window_minutes = settings->window_minutes;
+    summary.step_threshold = settings->step_threshold;
+    summary.start = now;
+    summary.cursor = activity_summary_first_minute(now);
+    summary.active = false;
+  }
+  if (session_is_current() && !activity_summary_save(&summary)) {
+    APP_LOG(APP_LOG_LEVEL_ERROR, "Could not save activity summary");
+  }
 }
 
 static void read_history(InactivityHistory *history) {
@@ -91,6 +111,7 @@ static void evaluate_monitoring(time_t now) {
     schedule_check(now, true);
     return;
   }
+  update_summary(now, &s_settings, s_session_id);
   const InactivityDecision decision = inactivity_evaluate(&s_settings, &s_session, &history, now);
   s_session.detected_at = history.detected_at;
   s_session.history_end = history.end;
@@ -203,6 +224,7 @@ static bool reload_configuration(time_t now) {
   s_session_id = session_id;
   s_detection_generation = saved.detection_generation;
   s_settings = next;
+  update_summary(now, &next, session_id);
   if (new_session) {
     if (clock_reset) {
       APP_LOG(APP_LOG_LEVEL_INFO, "Watch clock changed: restarting monitoring at=%lu", (unsigned long)now);
