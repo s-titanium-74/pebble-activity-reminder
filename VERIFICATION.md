@@ -29,6 +29,8 @@ cc -std=c11 -Wall -Wextra -Werror tests/inactivity_test.c worker_src/c/inactivit
 /tmp/pebble-inactivity-test
 cc -std=c11 -Wall -Wextra -Werror tests/activity_summary_storage_test.c worker_src/c/inactivity.c -o /tmp/pebble-summary-test
 /tmp/pebble-summary-test
+cc -std=c11 -Wall -Wextra -Werror tests/monitoring_schedule_test.c -o /tmp/pebble-schedule-test
+/tmp/pebble-schedule-test
 node tests/summary_ui_test.cjs
 ```
 
@@ -66,6 +68,28 @@ On a Pebble Time 2 running firmware 4.47.2, a reminder arrived with the interval
 ## Activity summary
 
 On the Emery emulator (firmware 4.44.3), the normal build showed zero periods after an immediate stop and indicated incomplete Health data after a four-minute clock advance. An isolated test build supplying synthetic minute history showed two separate periods and reset to zero for a new session. The emulator's daily step injection did not provide qualifying minute history in this test, so nonzero counting with actual Health records still requires physical-watch verification.
+
+## Daily schedule
+
+### Physical-watch procedure
+
+1. Open **Settings → Schedule** on a Pebble Time 2. With the schedule Off, confirm the time rows are gray and Up and Down skip them. Toggle On, change both times, then back out without saving. Reopen the menu and verify the previous settings. Toggle On again, set the start a few minutes ahead, and save. Reopen the app and check **Waiting for schedule** and the saved time. Confirm the worker is registered in the watch's **Background App** settings.
+2. Keep the watch on its watchface or in a separate app when the start passes. Record the firmware, which screen was visible immediately before the notice, and where Back or the 30-second timeout returns. Verify the worker's first check is due one inactivity interval after **Scheduled monitoring started**.
+3. Watch for **Activity summary** at the scheduled end. Compare the count with completed Health minutes through the logged stop time and record foreground behavior. After dismissing the summary, verify the worker stays registered and that no **Worker check** or **Reminder requested** appears while waiting. Start near a pending reminder on another run and stop before it arrives to check for stale screens and vibrations.
+4. Exercise Start and Stop with the schedule Off, outside the window, and inside the window. During the window, stop and verify it stays skipped across an app relaunch. Start again and verify monitoring resumes. On a separate run, confirm the next daily start clears the skip.
+5. Start a manual session before the daily start and check it continues without a second start notice and produces one summary at the daily end. Save Off during a scheduled session and verify it ends with a summary. Save Off during an explicitly started session and verify it keeps running. Confirm the stored times survive Off and an app relaunch.
+
+### Observations
+
+On the Emery emulator (firmware 4.44.3), saving On outside the window displayed **Waiting for schedule** and **Next start 09:00**. At 09:00 the worker scheduled its first inactivity check and opened **Monitoring started**. At 17:00 the worker stopped monitoring and opened the summary. Advancing the emulator clock from near the start to near the end left a gap in Health history, which the summary reported as incomplete.
+
+A separate emulator run started and stopped a manual session while waiting. A second manual session started before 09:00 stayed active through the daily start without opening a second notice. It produced one summary at 17:00.
+
+With Activity Reminder already in the foreground, the scheduled start notice timed out and returned to **Monitoring on**. Stopping during the window opened the summary. Reopening the app in the same window showed **Waiting for schedule**. The worker log showed no inactivity check or reminder while the clock advanced past the canceled check. Manual Start resumed monitoring in that window. After another stop, the next day's scheduled start ran automatically. Saving Off during that scheduled session opened the summary and released the worker.
+
+A manual session started while the schedule was Off kept running when the schedule was turned On and then Off again. It showed its summary after a manual stop. The edited start time remained saved with the schedule Off after reopening the app. Turning the schedule On while idle inside the new window started monitoring immediately.
+
+The updated build was installed on a physical Pebble Time 2 through Developer Connection. The user reported no apparent issues during use. The report did not specify individual test cases, firmware, or worker logs.
 
 ## Extended use
 
@@ -162,4 +186,5 @@ Initial monitoring uses the steps rule selected in [Issue #2](https://github.com
 - Confirm the physical pulses for all three vibration patterns.
 - Confirm nonzero activity summary counts with actual Pebble Health minute history.
 - Check worker timer delivery at the configured intervals and deliberately trigger scheduling failures and missing or delayed history to verify recovery.
+- Record the daily schedule results and worker logs from a controlled Pebble Time 2 run.
 - Measure battery drain under comparable conditions with monitoring enabled and disabled.

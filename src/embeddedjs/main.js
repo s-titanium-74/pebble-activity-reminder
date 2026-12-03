@@ -7,8 +7,10 @@ const settingsFields = [
   { label: "Window", digits: 2, unit: "min" },
   { label: "Step threshold", digits: 5, unit: "steps" },
   { label: "Vibration" },
+  { label: "Schedule" },
   { label: "Save" },
 ];
+const scheduleLabels = ["Schedule", "Start time", "End time", "Save"];
 const vibrationPatterns = ["Short", "Double", "Long"];
 const settingsErrors = [
   "",
@@ -19,21 +21,25 @@ const settingsErrors = [
 ];
 
 const noReminder = 0xffffffff;
-const launchedForReminder = Boolean(Natives.worker_launched_reminder());
+const launchedByWorker = Boolean(Natives.launched_by_worker());
 let view = "home";
 let previousView = "home";
 let selection = 0;
 let draft;
 let edit;
 let settingsStatus = "";
+let scheduleSelection = 0;
+let scheduleDraft;
+let scheduleStatus = "";
 let status = "";
 let operation;
-let reminderTimer;
+let noticeTimer;
 let elapsedActivityMinutes;
 let activityCount;
 let activityIncomplete;
 let interval = Natives.worker_active_interval();
 let paused = Boolean(Natives.worker_monitoring_paused());
+let nextStart = readNextStart();
 
 const render = new Poco(screen);
 const heading = new render.Font("Gothic-Bold", 24);
@@ -60,16 +66,32 @@ function drawButtonAction(button, label, y) {
 function drawHome() {
   render.drawText("Activity Reminder", large, plum, 8, 2);
   const active = interval > 0;
-  const monitoring = paused ? "Monitoring paused" : active ? "Monitoring on" : "Monitoring off";
+  const monitoring = paused ? "Monitoring paused" : active ? "Monitoring on" :
+    nextStart >= 0 ? "Waiting for schedule" : "Monitoring off";
   render.drawText(monitoring, heading, black, 12, 52);
   if (active) {
     render.drawText(`${interval / 60} min`, body, darkGray, 12, 80);
   } else if (paused) {
     render.drawText("Health data unavailable", body, darkGray, 12, 80);
+  } else if (nextStart >= 0) {
+    render.drawText(`Next start ${formatTime(nextStart)}`, body, darkGray, 12, 80);
   }
   drawButtonAction("Select", active ? "Stop" : "Start", 116);
   drawButtonAction("Down", "Settings", 155);
   render.drawText(status, body, black, 12, 197);
+}
+
+function drawRow(label, value, index, selected, rowHeight, disabled = false) {
+  const y = 36 + index * rowHeight;
+  const color = selected ? white : disabled ? darkGray : black;
+  if (selected) {
+    render.fillRectangle(berry, 0, y, render.width, rowHeight);
+  }
+  render.drawText(label, heading, color, 8, y + 2);
+  if (value) {
+    const x = render.width - 8 - render.getTextWidth(value, heading);
+    render.drawText(value, heading, color, x, y + 2);
+  }
 }
 
 function drawSettings() {
@@ -77,20 +99,8 @@ function drawSettings() {
   const values = [
     `${draft[0]} min`, `${draft[1]} min`, String(draft[2]), vibrationPatterns[draft[3]],
   ];
-  const rowHeight = 32;
   settingsFields.forEach(({ label }, index) => {
-    const y = 36 + index * rowHeight;
-    const textY = y + 3;
-    const selected = index === selection;
-    const color = selected ? white : black;
-    if (selected) {
-      render.fillRectangle(berry, 0, y, render.width, rowHeight);
-    }
-    render.drawText(label, heading, color, 8, textY);
-    if (values[index]) {
-      const x = render.width - 8 - render.getTextWidth(values[index], heading);
-      render.drawText(values[index], heading, color, x, textY);
-    }
+    drawRow(label, values[index], index, index === selection, 26);
   });
   if (settingsStatus) {
     render.drawText(settingsStatus, body, darkGray, 8, 198);
@@ -127,8 +137,40 @@ function drawSettingEditor() {
   }
 }
 
+function readNextStart() {
+  return Natives.worker_schedule_value(0) ? Natives.worker_schedule_value(1) : -1;
+}
+
+function formatTime(minute) {
+  const hours = String(Math.floor(minute / 60)).padStart(2, "0");
+  const minutes = String(minute % 60).padStart(2, "0");
+  return `${hours}:${minutes}`;
+}
+
+function drawSchedule() {
+  render.drawText("Schedule", large, plum, 8, 2);
+  const values = [
+    scheduleDraft[0] ? "On" : "Off", formatTime(scheduleDraft[1]), formatTime(scheduleDraft[2]),
+  ];
+  scheduleLabels.forEach((label, index) => {
+    drawRow(label, values[index], index, index === scheduleSelection, 32, scheduleTimeDisabled(index));
+  });
+  render.drawText(scheduleStatus, body, darkGray, 8, 181);
+}
+
+function drawTimeEditor() {
+  render.drawText(scheduleLabels[scheduleSelection], heading, plum, 8, 5);
+  const [hours, minutes] = formatTime(edit.value).split(":");
+  render.fillRectangle(berry, edit.digit ? 55 : 10, 57, 40, 34);
+  render.drawText(hours, large, edit.digit ? black : white, 15, 60);
+  render.drawText(":", large, black, 48, 60);
+  render.drawText(minutes, large, edit.digit ? white : black, 60, 60);
+  render.drawText(edit.digit ? "Up / Down  Change minutes" : "Up / Down  Change hours", body, black, 12, 142);
+  render.drawText(edit.digit ? "Select  Done" : "Select  Minutes", body, black, 12, 167);
+}
+
 function openSettings() {
-  draft = Array.from({ length: settingsFields.length - 1 }, (_, index) => Natives.worker_settings_value(index));
+  draft = Array.from({ length: 4 }, (_, index) => Natives.worker_settings_value(index));
   selection = 0;
   settingsStatus = "";
   view = "settings";
@@ -145,6 +187,13 @@ function handleSettingsButton(button) {
     view = "settingEditor";
     return;
   }
+  if (settingsFields[selection].label === "Schedule") {
+    scheduleDraft = Array.from({ length: 3 }, (_, index) => Natives.worker_schedule_value(index));
+    scheduleSelection = 0;
+    scheduleStatus = "";
+    view = "schedule";
+    return;
+  }
 
   const result = Natives.worker_save_settings(...draft);
   if (result === 0) {
@@ -153,6 +202,55 @@ function handleSettingsButton(button) {
   } else {
     settingsStatus = settingsErrors[result] || "Could not save settings";
   }
+}
+
+function scheduleTimeDisabled(index) {
+  return !scheduleDraft[0] && index > 0 && index < scheduleDraft.length;
+}
+
+function handleScheduleButton(button) {
+  if (button !== "select") {
+    const direction = button === "up" ? -1 : 1;
+    do {
+      scheduleSelection = (scheduleSelection + direction + scheduleLabels.length) % scheduleLabels.length;
+    } while (scheduleTimeDisabled(scheduleSelection));
+    return;
+  }
+  scheduleStatus = "";
+  if (scheduleSelection === 0) {
+    scheduleDraft[0] = 1 - scheduleDraft[0];
+  } else if (scheduleSelection < scheduleDraft.length) {
+    edit = { value: scheduleDraft[scheduleSelection], digit: 0 };
+    view = "timeEditor";
+  } else if (scheduleDraft[1] === scheduleDraft[2]) {
+    scheduleStatus = "Choose different times";
+  } else {
+    const result = Natives.worker_save_schedule(...scheduleDraft);
+    if (result < 0) {
+      scheduleStatus = "Could not save schedule";
+      return;
+    }
+    nextStart = readNextStart();
+    view = "home";
+    confirmScheduleWorker(result, "Schedule saved");
+  }
+}
+
+function handleTimeEditorButton(button) {
+  if (button === "select") {
+    if (!edit.digit) {
+      edit.digit = 1;
+    } else {
+      scheduleDraft[scheduleSelection] = edit.value;
+      view = "schedule";
+    }
+    return;
+  }
+  const direction = button === "up" ? 1 : -1;
+  const hours = Math.floor(edit.value / 60);
+  const minutes = edit.value % 60;
+  edit.value = edit.digit ? hours * 60 + (minutes + direction + 60) % 60 :
+    ((hours + direction + 24) % 24) * 60 + minutes;
 }
 
 function handleEditorButton(button) {
@@ -219,34 +317,68 @@ function draw() {
     drawSettings();
   } else if (view === "settingEditor") {
     drawSettingEditor();
+  } else if (view === "schedule") {
+    drawSchedule();
+  } else if (view === "timeEditor") {
+    drawTimeEditor();
+  } else if (view === "started") {
+    render.drawText("Monitoring started", heading, plum, 8, 5);
+    render.drawText("Back / Select  Done", body, black, 12, 185);
   } else {
     drawHome();
   }
   render.end();
 }
 
-function showReminder(activity) {
-  if (view !== "reminder") {
+function openNotice(nextView, duration) {
+  if (view !== "reminder" && view !== "started") {
     previousView = view;
   }
-  view = "reminder";
+  view = nextView;
   status = "";
-  elapsedActivityMinutes = activity ? Natives.worker_elapsed_activity_minutes(activity) : undefined;
-  Timer.clear(reminderTimer);
-  reminderTimer = Timer.set(dismissReminder, 30000);
+  Timer.clear(noticeTimer);
+  noticeTimer = duration ? Timer.set(dismissNotice, duration) : undefined;
   draw();
 }
 
-function dismissReminder() {
-  Timer.clear(reminderTimer);
-  reminderTimer = undefined;
-  if (launchedForReminder) {
+function showReminder(activity) {
+  elapsedActivityMinutes = activity ? Natives.worker_elapsed_activity_minutes(activity) : undefined;
+  openNotice("reminder", 30000);
+}
+
+function showWorkerNotice() {
+  const notice = Natives.worker_take_notice();
+  if (notice > 0) {
+    openNotice("started", notice * 1000);
+  } else if (notice < 0) {
+    operation = undefined;
+    activityCount = Natives.worker_summary_value(0);
+    activityIncomplete = Natives.worker_summary_value(1) > 0;
+    Natives.worker_release_idle();
+    openNotice("summary");
+  }
+  return notice !== 0;
+}
+
+function dismissNotice() {
+  Timer.clear(noticeTimer);
+  noticeTimer = undefined;
+  if (launchedByWorker) {
     watch.exit();
     return;
   }
   view = previousView;
   status = "";
   draw();
+}
+
+function confirmScheduleWorker(result, success) {
+  if (result === 5 || (result === 0 && nextStart >= 0 && !Natives.worker_is_running())) {
+    status = result === 5 ? "Confirm replacement" : "Starting worker...";
+    operation = { kind: "schedule", deadline: Date.now() + 20000, success };
+  } else {
+    status = result === 0 || result === 4 ? success : "Schedule worker unavailable";
+  }
 }
 
 function startWorker() {
@@ -285,42 +417,41 @@ function acknowledgeActivity() {
 function refresh() {
   const nextInterval = Natives.worker_active_interval();
   const nextPaused = Boolean(Natives.worker_monitoring_paused());
-  let redraw = nextInterval !== interval || nextPaused !== paused;
+  const scheduledStart = readNextStart();
+  let redraw = nextInterval !== interval || nextPaused !== paused || scheduledStart !== nextStart;
   interval = nextInterval;
   paused = nextPaused;
+  nextStart = scheduledStart;
+
+  if (showWorkerNotice()) return;
 
   if (operation) {
     const finished = operation.kind === "start" ? interval > 0 :
-      operation.kind === "stop" ? !Natives.worker_is_running() :
-      Natives.worker_acknowledgment_received();
+      operation.kind === "schedule" ? Natives.worker_is_running() :
+      operation.kind === "acknowledge" && Natives.worker_acknowledgment_received();
     if (finished) {
       const completed = operation;
       operation = undefined;
-      status = "";
-      if (completed.kind === "stop") {
-        Timer.clear(reminderTimer);
-        reminderTimer = undefined;
-        activityCount = Natives.worker_summary_value(0);
-        activityIncomplete = Natives.worker_summary_value(1) > 0;
-        view = "summary";
-      } else if (completed.kind === "acknowledge" && view === "reminder") {
-        dismissReminder();
+      status = completed.success || "";
+      if (completed.kind === "acknowledge" && view === "reminder") {
+        dismissNotice();
         return;
       }
       redraw = true;
     } else if (Date.now() >= operation.deadline) {
       status = operation.kind === "start" ? "Start not confirmed" :
-        operation.kind === "stop" ? "Stop not confirmed" : "Activity not confirmed";
+        operation.kind === "stop" ? "Stop not confirmed" :
+        operation.kind === "schedule" ? "Schedule worker unavailable" : "Activity not confirmed";
       operation = undefined;
       redraw = true;
     }
   }
 
-  if (view === "reminder" && !operation && !interval && !status) {
-    dismissReminder();
+  if ((view === "reminder" || view === "started") && !operation && !interval && !status) {
+    dismissNotice();
     return;
   }
-  const activity = Natives.worker_take_reminder();
+  const activity = operation?.kind === "stop" ? noReminder : Natives.worker_take_reminder();
   if (activity !== noReminder) {
     showReminder(activity);
   } else if (redraw) {
@@ -334,7 +465,7 @@ const buttons = new Button({
     // A launch from the watch menu can deliver the opening button's release here.
     if (!down) return;
     if (view === "summary" && (button === "back" || button === "select")) {
-      if (launchedForReminder) {
+      if (launchedByWorker) {
         watch.exit();
       } else {
         view = "home";
@@ -342,9 +473,19 @@ const buttons = new Button({
       }
       return;
     }
+    if (view === "started" && (button === "back" || button === "select")) {
+      dismissNotice();
+      return;
+    }
     if (button === "back") {
       if (view === "reminder") {
-        dismissReminder();
+        dismissNotice();
+      } else if (view === "timeEditor") {
+        view = "schedule";
+        draw();
+      } else if (view === "schedule") {
+        view = "settings";
+        draw();
       } else if (view === "settingEditor") {
         view = "settings";
         draw();
@@ -376,17 +517,26 @@ const buttons = new Button({
       handleSettingsButton(button);
     } else if (view === "settingEditor") {
       handleEditorButton(button);
+    } else if (view === "schedule") {
+      handleScheduleButton(button);
+    } else if (view === "timeEditor") {
+      handleTimeEditorButton(button);
     }
     draw();
   },
 });
 
-const initialActivity = Natives.worker_take_reminder();
-if (initialActivity !== noReminder) {
-  showReminder(initialActivity);
-} else if (launchedForReminder) {
-  watch.exit();
-} else {
-  draw();
+if (!showWorkerNotice()) {
+  const initialActivity = Natives.worker_take_reminder();
+  if (initialActivity !== noReminder) {
+    showReminder(initialActivity);
+  } else if (launchedByWorker) {
+    watch.exit();
+  } else {
+    if (nextStart >= 0 && !Natives.worker_is_running()) {
+      confirmScheduleWorker(Natives.worker_ensure_schedule(), "");
+    }
+    draw();
+  }
 }
 Timer.repeat(refresh, 250);

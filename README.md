@@ -49,6 +49,16 @@ Press **Down** from the home screen to open Settings. Use **Up** and **Down** to
 
 Settings are saved on the watch. You can change them during a session.
 
+## Daily schedule
+
+Open **Settings → Schedule** to turn the schedule on or off and set its start and end times. In either time editor, use **Up** and **Down** to change the hour, press **Select** to move to minutes, and press **Select** again to accept the time. Choose **Save** on the Schedule screen to apply the changes.
+
+The schedule starts Off and keeps its saved times when turned off. Select **On** to edit the time rows. The initial times are **09:00–17:00**. Times use the watch's local clock, and an end time earlier than the start time ends the session the next morning.
+
+Outside the window, home shows **Waiting for schedule** and the next start time. At the daily start, monitoring begins and **Monitoring started** appears for up to 30 seconds. At the daily end, the watch shows the activity summary. Both screens can interrupt the watch app you're using.
+
+Use **Start** or **Stop** from home whenever plans change. Stopping during the window skips the rest of that window. Start again to resume sooner. If a manual session is already running at the daily start, it continues to the scheduled end and produces one summary. Turning the schedule off ends a session started by the schedule. An explicitly started session can continue until you stop it.
+
 ## Activity summary
 
 When you stop monitoring, the watch shows how many activity periods it detected during the session. Consecutive qualifying windows count as one period. **I moved** changes the reminder timing. The summary count comes from Pebble Health. If the count is incomplete, the watch shows **Health data incomplete**.
