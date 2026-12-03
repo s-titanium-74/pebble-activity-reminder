@@ -1,6 +1,51 @@
 #pragma once
 
 #include "worker_settings.h"
+#include "../../worker_src/c/monitoring_schedule.h"
+
+typedef enum {
+  NOTICE_STARTED = 1,
+  NOTICE_SUMMARY = 2,
+} WorkerNoticeKind;
+
+typedef struct {
+  uint32_t issued_at;
+  uint16_t session;
+  bool summary_available;
+} WorkerNotice;
+
+static inline int worker_notice_key(WorkerNoticeKind kind) {
+  return kind == NOTICE_STARTED ? WORKER_START_NOTICE_KEY : WORKER_SUMMARY_NOTICE_KEY;
+}
+
+static inline MonitoringSchedule worker_read_schedule(void) {
+  // Store times and enabled state in one atomic integer write.
+  const uint32_t saved = persist_read_int(WORKER_SCHEDULE_KEY);
+  const MonitoringSchedule schedule = {
+    .start_minute = (saved >> 12) & 0x7ff,
+    .end_minute = (saved >> 1) & 0x7ff,
+    .enabled = saved & 1,
+  };
+  return schedule_valid(schedule.start_minute, schedule.end_minute) ? schedule :
+      (MonitoringSchedule){.start_minute = 9 * 60, .end_minute = 17 * 60};
+}
+
+static inline ScheduleWindow worker_read_window(void) {
+  ScheduleWindow window;
+  if (persist_read_data(WORKER_SCHEDULE_WINDOW_KEY, &window, sizeof(window)) != sizeof(window)) {
+    return (ScheduleWindow){0};
+  }
+  return window;
+}
+
+static inline bool worker_write_window(const ScheduleWindow *window) {
+  return persist_write_data(WORKER_SCHEDULE_WINDOW_KEY, window, sizeof(*window)) == sizeof(*window);
+}
+
+static inline ScheduleWindow worker_schedule_window(MonitoringSchedule schedule, time_t now) {
+  const struct tm *local = localtime(&now);
+  return local ? schedule_window(schedule, local, now) : (ScheduleWindow){0};
+}
 
 static inline WorkerSettings worker_read_settings(void) {
   WorkerSettings settings;

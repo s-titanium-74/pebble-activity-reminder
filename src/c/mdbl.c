@@ -9,7 +9,7 @@ int main(void) {
     return 0;
   }
   if (reason == APP_LAUNCH_WORKER) {
-    if (!worker_pending_reminder()) {
+    if (!worker_pending_notice() && !worker_pending_reminder()) {
       return 0;
     }
   } else if (reason != APP_LAUNCH_USER && reason != APP_LAUNCH_QUICK_LAUNCH) {
@@ -41,6 +41,6 @@ int main(void) {
   return 0;
 }
 
-int32_t worker_launched_reminder(void) {
+int32_t launched_by_worker(void) {
   return launch_reason() == APP_LAUNCH_WORKER;
 }

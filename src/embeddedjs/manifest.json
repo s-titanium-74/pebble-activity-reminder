@@ -40,10 +40,12 @@
         "returns": "int32_t"
       },
       "worker_summary_value": {
-        "arguments": ["int32_t"],
+        "arguments": [
+          "int32_t"
+        ],
         "returns": "int32_t"
       },
-      "worker_launched_reminder": {
+      "launched_by_worker": {
         "arguments": [],
         "returns": "int32_t"
       },
@@ -70,6 +72,32 @@
           "int32_t",
           "int32_t"
         ],
+        "returns": "int32_t"
+      },
+      "worker_schedule_value": {
+        "arguments": [
+          "int32_t"
+        ],
+        "returns": "int32_t"
+      },
+      "worker_save_schedule": {
+        "arguments": [
+          "int32_t",
+          "int32_t",
+          "int32_t"
+        ],
+        "returns": "int32_t"
+      },
+      "worker_ensure_schedule": {
+        "arguments": [],
+        "returns": "int32_t"
+      },
+      "worker_release_idle": {
+        "arguments": [],
+        "returns": "int32_t"
+      },
+      "worker_take_notice": {
+        "arguments": [],
         "returns": "int32_t"
       }
     }

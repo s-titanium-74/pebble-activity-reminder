@@ -13,10 +13,15 @@ static InactivitySession s_session;
 static uint16_t s_session_id;
 static uint32_t s_detection_generation;
 static time_t s_due_at;
+static ScheduleWindow s_window;
+static ScheduleWindow s_skipped_window;
+static bool s_tick_subscribed;
 
 static void schedule_check(time_t due_at, bool allow_retry);
 static void cancel_check(void);
 static bool reload_configuration(time_t now);
+static void update_tick_subscription(void);
+static void reconcile_schedule(time_t now);
 
 static bool session_is_current(void) {
   return worker_monitoring_enabled() && !persist_read_bool(WORKER_MONITORING_PAUSED_KEY) &&
@@ -25,6 +30,134 @@ static bool session_is_current(void) {
 
 static bool detection_is_current(void) {
   return s_detection_generation == worker_read_settings().detection_generation;
+}
+
+static bool write_state(int key, int32_t value) {
+  if (persist_write_int(key, value) == sizeof(value)) {
+    return true;
+  }
+  APP_LOG(APP_LOG_LEVEL_ERROR, "Could not save worker state for key %d", key);
+  return false;
+}
+
+static void set_skipped_window(ScheduleWindow window) {
+  if (!schedule_same_window(window, s_skipped_window)) {
+    s_skipped_window = (ScheduleWindow){.day = window.day, .times = window.times};
+    if (persist_write_data(WORKER_SKIPPED_WINDOW_KEY, &s_skipped_window, sizeof(s_skipped_window)) !=
+        sizeof(s_skipped_window)) {
+      APP_LOG(APP_LOG_LEVEL_ERROR, "Could not save skipped window");
+    }
+  }
+}
+
+static void bind_window(ScheduleWindow window, bool automatic) {
+  window.automatic = automatic;
+  if (schedule_same_window(window, s_window) &&
+      window.end_at == s_window.end_at && window.automatic == s_window.automatic) {
+    return;
+  }
+  if (!worker_write_window(&window)) {
+    APP_LOG(APP_LOG_LEVEL_ERROR, "Could not save schedule window");
+  }
+  s_window = window;
+}
+
+static void publish_notice(WorkerNoticeKind kind, time_t now, bool launch, bool summary_available) {
+  const WorkerNotice notice = {
+    .issued_at = now, .session = worker_current_session(), .summary_available = summary_available,
+  };
+  if (persist_write_data(worker_notice_key(kind), &notice, sizeof(notice)) != sizeof(notice)) {
+    APP_LOG(APP_LOG_LEVEL_ERROR, "Could not save monitoring notice");
+  } else if (launch) {
+    worker_launch_app();
+  }
+}
+
+static void start_session(time_t now, ScheduleWindow window, bool automatic) {
+  if (worker_monitoring_enabled() && !persist_read_bool(WORKER_MONITORING_PAUSED_KEY)) {
+    return;
+  }
+  const WorkerSettings settings = worker_read_settings();
+  const ActivitySummary summary = {
+    .version = ACTIVITY_SUMMARY_VERSION,
+    .session = (uint16_t)(worker_current_session() + 1),
+    .start = now,
+    .cursor = activity_summary_first_minute(now),
+    .window_minutes = settings.window_minutes,
+    .step_threshold = settings.step_threshold,
+  };
+  if (!activity_summary_save(&summary) || !write_state(WORKER_SESSION_KEY, summary.session) ||
+      persist_write_bool(WORKER_MONITORING_PAUSED_KEY, false) < 0) {
+    APP_LOG(APP_LOG_LEVEL_ERROR, "Could not initialize monitoring session");
+    return;
+  }
+  bind_window(window, automatic);
+  if (!write_state(WORKER_MONITORING_KEY, WORKER_MONITORING_ENABLED)) {
+    return;
+  }
+  reload_configuration(now);
+  if (automatic) {
+    APP_LOG(APP_LOG_LEVEL_INFO, "Scheduled monitoring started");
+    publish_notice(NOTICE_STARTED, now, true, false);
+  }
+}
+
+static void stop_session(time_t end_at, time_t now, bool automatic) {
+  // Invalidate any queued reminder before collecting the final Health minutes.
+  if (!worker_monitoring_enabled() || !write_state(WORKER_MONITORING_KEY, 0)) {
+    return;
+  }
+  cancel_check();
+  s_session = (InactivitySession){0};
+  persist_delete(WORKER_REMINDER_KEY);
+  const uint16_t session = worker_current_session();
+  ActivitySummary summary;
+  bool summary_available = false;
+  if (activity_summary_load(&summary, session)) {
+    activity_summary_collect(&summary, end_at);
+    const WorkerSettings settings = worker_read_settings();
+    if (summary.window_minutes != settings.window_minutes || summary.step_threshold != settings.step_threshold) {
+      summary.incomplete = true;
+    }
+    summary_available = activity_summary_save(&summary);
+    if (!summary_available) {
+      APP_LOG(APP_LOG_LEVEL_ERROR, "Could not save final activity summary");
+    }
+  }
+  bind_window((ScheduleWindow){0}, false);
+  APP_LOG(APP_LOG_LEVEL_INFO, "Monitoring stopped at=%lu scheduled=%d",
+          (unsigned long)end_at, automatic);
+  publish_notice(NOTICE_SUMMARY, now, automatic, summary_available);
+}
+
+static void reconcile_schedule(time_t now) {
+  const MonitoringSchedule schedule = worker_read_schedule();
+  const ScheduleWindow window = worker_schedule_window(schedule, now);
+  const bool same_times = schedule_times(schedule) == s_window.times;
+  if (worker_monitoring_enabled() && s_window.day) {
+    if (schedule_window_finished(schedule, window, s_window)) {
+      const time_t end_at = s_window.end_at;
+      if (schedule.enabled && same_times) {
+        set_skipped_window(s_window);
+      }
+      stop_session(schedule.enabled && same_times && end_at < now ? end_at : now, now, true);
+      // Give the completed session's notice time to be consumed after a clock jump.
+      return;
+    }
+    if (!schedule.enabled || !window.day) {
+      bind_window((ScheduleWindow){0}, false);
+    }
+  }
+  if (!window.day || schedule_same_window(window, s_skipped_window)) {
+    return;
+  }
+  if (!worker_monitoring_enabled() ||
+      (!s_window.day && persist_read_bool(WORKER_MONITORING_PAUSED_KEY))) {
+    start_session(now, window, true);
+  } else {
+    // A running manual session keeps its original start and summary.
+    bind_window(window, s_window.automatic);
+  }
 }
 
 static void update_summary(time_t now, const InactivitySettings *settings, uint16_t session) {
@@ -78,6 +211,7 @@ static void read_history(InactivityHistory *history) {
 }
 
 static void present_reminder(time_t issued_at, time_t last_activity_at) {
+  reconcile_schedule(issued_at);
   if (!session_is_current() || !detection_is_current()) {
     return;
   }
@@ -145,10 +279,11 @@ static void evaluate_monitoring(time_t now) {
 
 static void check_history(void *context) {
   s_timer = NULL;
+  const time_t now = time(NULL);
+  reconcile_schedule(now);
   if (!session_is_current()) {
     return;
   }
-  const time_t now = time(NULL);
   APP_LOG(APP_LOG_LEVEL_INFO, "Worker check due=%lu actual=%lu delay=%ld s",
           (unsigned long)s_due_at, (unsigned long)now, (long)now - (long)s_due_at);
   if (!reload_configuration(now)) {
@@ -156,12 +291,26 @@ static void check_history(void *context) {
   }
 }
 
-static void retry_timer(struct tm *tick_time, TimeUnits units_changed) {
-  tick_timer_service_unsubscribe();
-  s_waiting_to_retry = false;
-  if (!reload_configuration(time(NULL))) {
-    schedule_check(s_due_at, false);
+static void on_minute_tick(struct tm *tick_time, TimeUnits units_changed) {
+  const time_t now = time(NULL);
+  reconcile_schedule(now);
+  if (s_waiting_to_retry) {
+    s_waiting_to_retry = false;
+    if (!reload_configuration(now)) {
+      schedule_check(s_due_at, false);
+    }
   }
+  update_tick_subscription();
+}
+
+static void update_tick_subscription(void) {
+  const bool needed = worker_read_schedule().enabled || s_waiting_to_retry;
+  if (needed && !s_tick_subscribed) {
+    tick_timer_service_subscribe(MINUTE_UNIT, on_minute_tick);
+  } else if (!needed && s_tick_subscribed) {
+    tick_timer_service_unsubscribe();
+  }
+  s_tick_subscribed = needed;
 }
 
 static void schedule_check(time_t due_at, bool allow_retry) {
@@ -179,7 +328,7 @@ static void schedule_check(time_t due_at, bool allow_retry) {
     APP_LOG(APP_LOG_LEVEL_ERROR, "Worker timer registration failed");
     if (allow_retry) {
       s_waiting_to_retry = true;
-      tick_timer_service_subscribe(MINUTE_UNIT, retry_timer);
+      update_tick_subscription();
     }
   }
 }
@@ -189,10 +338,8 @@ static void cancel_check(void) {
     app_timer_cancel(s_timer);
     s_timer = NULL;
   }
-  if (s_waiting_to_retry) {
-    tick_timer_service_unsubscribe();
-    s_waiting_to_retry = false;
-  }
+  s_waiting_to_retry = false;
+  update_tick_subscription();
 }
 
 // Returns true when it handled the check by stopping, starting, or rescheduling.
@@ -242,12 +389,31 @@ static bool reload_configuration(time_t now) {
 }
 
 static void on_worker_message(uint16_t type, AppWorkerMessage *message) {
-  if (type == WORKER_START_REQUESTED || type == WORKER_SETTINGS_CHANGED) {
-    reload_configuration(time(NULL));
+  const time_t now = time(NULL);
+  if (type == WORKER_START_REQUESTED) {
+    const ScheduleWindow window = worker_schedule_window(worker_read_schedule(), now);
+    if (window.day) {
+      set_skipped_window((ScheduleWindow){0});
+    }
+    start_session(now, window, false);
+  } else if (type == WORKER_STOP_REQUESTED) {
+    if (!worker_monitoring_enabled() || message->data2 != worker_current_session()) {
+      return;
+    }
+    const ScheduleWindow window = worker_schedule_window(worker_read_schedule(), now);
+    if (window.day) {
+      set_skipped_window(window);
+    }
+    const time_t requested = (time_t)(((uint32_t)message->data1 << 16) | message->data0);
+    stop_session(requested <= now && now - requested < WORKER_REMINDER_LIFETIME_SECONDS
+                 ? requested : now, now, false);
+  } else if (type == WORKER_SCHEDULE_CHANGED || type == WORKER_SETTINGS_CHANGED) {
+    reconcile_schedule(now);
+    reload_configuration(now);
+    update_tick_subscription();
   } else if (type == WORKER_ACTIVITY_ACKNOWLEDGED && s_session.started_at &&
              message->data2 == s_session_id && session_is_current()) {
     const time_t acknowledged_at = ((uint32_t)message->data1 << 16) | message->data0;
-    const time_t now = time(NULL);
     if (acknowledged_at < s_session.started_at || acknowledged_at > now ||
         acknowledged_at < s_session.acknowledged_at || acknowledged_at < s_session.reminded_at) {
       return;
@@ -271,9 +437,28 @@ int main(void) {
   const WatchInfoVersion firmware = watch_info_get_firmware_version();
   APP_LOG(APP_LOG_LEVEL_INFO, "Activity Reminder worker started firmware=%u.%u.%u",
           (unsigned int)firmware.major, (unsigned int)firmware.minor, (unsigned int)firmware.patch);
-  reload_configuration(time(NULL));
+  const time_t now = time(NULL);
+  s_window = worker_read_window();
+  if (persist_get_size(WORKER_SKIPPED_WINDOW_KEY) == sizeof(s_skipped_window)) {
+    persist_read_data(WORKER_SKIPPED_WINDOW_KEY, &s_skipped_window, sizeof(s_skipped_window));
+  }
+  const time_t requested = persist_read_int(WORKER_START_REQUEST_KEY);
+  if (requested) {
+    persist_delete(WORKER_START_REQUEST_KEY);
+  }
+  if (requested && requested <= now && now - requested < WORKER_START_REQUEST_LIFETIME_SECONDS) {
+    if (!worker_monitoring_enabled() || write_state(WORKER_MONITORING_KEY, 0)) {
+      on_worker_message(WORKER_START_REQUESTED, NULL);
+    }
+  }
+  reconcile_schedule(now);
+  reload_configuration(now);
+  update_tick_subscription();
   worker_event_loop();
   cancel_check();
+  if (s_tick_subscribed) {
+    tick_timer_service_unsubscribe();
+  }
   app_worker_message_unsubscribe();
   APP_LOG(APP_LOG_LEVEL_INFO, "Activity Reminder worker stopped");
   return 0;
