@@ -34,7 +34,8 @@ def build(ctx):
         ctx.env = ctx.all_envs[platform]
         ctx.set_group(ctx.env.PLATFORM_NAME)
         app_elf = '{}/pebble-app.elf'.format(ctx.env.BUILD_DIR)
-        app_sources = ctx.path.ant_glob('src/c/**/*.c')
+        # Existing checkouts may still have the generated Alloy bindings.
+        app_sources = ctx.path.ant_glob('src/c/**/*.c', excl='src/c/mc.ffi.c')
         app_sources.append(ctx.path.find_node('worker_src/c/inactivity.c'))
         ctx.pbl_build(source=app_sources, target=app_elf, bin_type='app')
 

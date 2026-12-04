@@ -1,4 +1,4 @@
-# Activity Reminder for Pebble Time 2
+# Activity Reminder for Pebble
 
 Get a nudge to move when you've been still for a while. Activity Reminder checks your Pebble Health step history in the background and postpones reminders when you've walked enough to meet your chosen step threshold.
 
@@ -8,7 +8,7 @@ Get a nudge to move when you've been still for a while. Activity Reminder checks
 
 [**Pebble Appstore**](https://apps.repebble.com/activity-reminer_6b0c0302c55c4f000acc897c) · [**Rebble Appstore**](https://apps.rebble.io/en_US/application/6b0c0302c55c4f000acc897c)
 
-Requires a **Pebble Time 2** with **Pebble Health** enabled.
+The source build supports **Pebble Time 2**, **Pebble Round 2**, and **Pebble 2 Duo**. Enable **Pebble Health** on your watch. See [Build and install](VERIFICATION.md#build-and-install) to install the current build locally.
 
 ## Start monitoring
 
@@ -31,6 +31,8 @@ The watch vibrates and opens **Time to move**. The screen shows whole minutes si
 The screen also closes on its own after 30 seconds. If you stay inactive, the watch checks again after the same interval.
 
 ## Screenshots
+
+These screenshots show the original Pebble Time 2 layout.
 
 <img src="screenshots/emery_02_monitoring.png" alt="Home screen with monitoring on and a 30-minute interval" width="200">
 <img src="screenshots/emery_01_reminder.png" alt="Time to move reminder with I moved and Stop actions" width="200">

@@ -89,9 +89,3 @@ typedef struct {
   uint32_t last_activity_at;  // Zero means no activity has been recorded.
   uint16_t session;
 } WorkerReminder;
-
-int32_t worker_acknowledge_activity(void);
-int32_t worker_stop(void);
-bool worker_pending_reminder(void);
-bool worker_pending_notice(void);
-bool worker_controls_subscribe(void);

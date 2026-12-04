@@ -1,5 +1,6 @@
 #include <pebble.h>
 
+#include "worker_controls.h"
 #include "worker_storage.h"
 #include "activity_summary_storage.h"
 

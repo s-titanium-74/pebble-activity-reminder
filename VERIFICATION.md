@@ -1,6 +1,6 @@
 # Verification
 
-Tests and observations for Activity Reminder on the Pebble Time 2 and the Emery emulator. See the [README](README.md) for watch controls and settings.
+Build and test procedures for Activity Reminder, with earlier observations from the Pebble Time 2 and Emery emulator. See the [README](README.md) for watch controls and settings.
 
 ## Build and install
 
@@ -18,11 +18,11 @@ pebble install --emulator emery --logs
 
 `pebble --version` should report `Pebble Tool v5.3.0`. An `ACME server` message means the shell picked up the unrelated ACME test server. Check `type -a pebble` and use the executable installed by `uv`.
 
-The build produces `build/pebble-activity-reminder.pbw`. On a paired Pebble Time 2, enable Developer Connection in the Pebble mobile app, sign in with the same Pebble account on the computer, and run `pebble install --cloudpebble --logs` after `pebble login`. For a LAN connection, use `pebble install --phone <server-ip> --logs`. Keep the log stream open during each trial. [Developer Connection guide](https://developer.repebble.com/guides/tools-and-resources/developer-connection/)
+The build produces `build/pebble-activity-reminder.pbw` with app and worker binaries for Pebble Time 2 (`emery`), Pebble Round 2 (`gabbro`), and Pebble 2 Duo (`flint`). Pass the matching platform to `pebble install --emulator`. On a paired watch, enable Developer Connection in the Pebble mobile app, sign in with the same Pebble account on the computer, and run `pebble install --cloudpebble --logs` after `pebble login`. For a LAN connection, use `pebble install --phone <server-ip> --logs`. Keep the log stream open during each trial. [Developer Connection guide](https://developer.repebble.com/guides/tools-and-resources/developer-connection/)
 
 ## Automated tests
 
-Run these tests from the repository root with a host C compiler and Node.js.
+Run these tests from the repository root with a host C compiler. Run `pebble build` first to generate the headers used by the UI test.
 
 ```sh
 cc -std=c11 -Wall -Wextra -Werror tests/inactivity_test.c worker_src/c/inactivity.c -o /tmp/pebble-inactivity-test
@@ -31,8 +31,16 @@ cc -std=c11 -Wall -Wextra -Werror tests/activity_summary_storage_test.c worker_s
 /tmp/pebble-summary-test
 cc -std=c11 -Wall -Wextra -Werror tests/monitoring_schedule_test.c -o /tmp/pebble-schedule-test
 /tmp/pebble-schedule-test
-node tests/summary_ui_test.cjs
+sdk_include="${XDG_DATA_HOME:-$HOME/.local/share}/pebble-sdk/SDKs/current/sdk-core/pebble/emery/include"
+cc -std=gnu11 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -Wl,--gc-sections \
+  -isystem "$sdk_include" -I build/include -I build/emery -DPBL_COLOR -DPBL_RECT \
+  tests/summary_ui_test.c -o /tmp/pebble-summary-ui-test
+/tmp/pebble-summary-ui-test
 ```
+
+## Native C build smoke test
+
+The SDK 4.44 build includes the app and background worker for all three platforms. With emulator firmware 4.44.3, Emery displayed the settings, started monitoring, and showed the activity summary after Stop. Gabbro opened a reminder from the background after a two-minute interval and a Health history retry. Select acknowledged activity and scheduled the next check. Flint displayed the settings and schedule on the monochrome screen, delivered a reminder after a Health history retry, and showed the activity summary after Down stopped monitoring.
 
 ## Reminders
 
